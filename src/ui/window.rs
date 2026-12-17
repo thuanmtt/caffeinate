@@ -18,7 +18,7 @@ use caffeinate::settings::{AUTO_OFF_PRESETS, Kind, Settings};
 use caffeinate::view::{ProcRow, View};
 
 use super::app::TAG_CUSTOM;
-use super::menu::auto_off_menu;
+use super::menu::{auto_off_menu, language_menu, language_tag};
 
 const WIDTH: f64 = 440.0;
 
@@ -40,7 +40,7 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn new(lang: Lang, target: &AnyObject, mtm: MainThreadMarker) -> Panel {
+    pub fn new(lang: Lang, chosen: Option<Lang>, target: &AnyObject, mtm: MainThreadMarker) -> Panel {
         let t = |m: Msg| tr(lang, &m);
         let switch = NSSwitch::new(mtm);
         wire(&switch, target, sel!(toggleAwake:));
@@ -82,6 +82,10 @@ impl Panel {
                 mtm,
             )
         };
+        let language = NSPopUpButton::new(mtm);
+        language.setMenu(Some(&language_menu(lang, chosen, target, mtm)));
+        language.selectItemWithTag(language_tag(chosen));
+        let language_row = hstack(&[&label(&t(Msg::Language), mtm), &language], mtm);
 
         let mut parts: Vec<Retained<NSView>> = vec![
             into_view(&top),
@@ -91,7 +95,7 @@ impl Panel {
             into_view(&heading(&t(Msg::PreventSleep), mtm)),
         ];
         parts.extend(kinds.iter().map(|b| into_view(&**b)));
-        parts.extend([into_view(&auto_off_row), into_view(&login)]);
+        parts.extend([into_view(&auto_off_row), into_view(&login), into_view(&language_row)]);
         let refs: Vec<&NSView> = parts.iter().map(|v| &**v).collect();
         let root = vstack(&refs, 10.0, mtm);
         root.setEdgeInsets(NSEdgeInsets { top: 20.0, left: 20.0, bottom: 20.0, right: 20.0 });
@@ -119,13 +123,23 @@ impl Panel {
         self.window.isVisible()
     }
 
-    pub fn show(&self, mtm: MainThreadMarker) {
-        if !self.window.isVisible() {
-            self.window.center();
+    /// Shows the window at `top_left`, or centred if it was not already open.
+    pub fn show(&self, top_left: Option<NSPoint>, mtm: MainThreadMarker) {
+        match top_left {
+            Some(point) => self.window.setFrameTopLeftPoint(point),
+            None if !self.window.isVisible() => self.window.center(),
+            None => {}
         }
         self.window.makeKeyAndOrderFront(None);
         #[allow(deprecated)]
         objc2_app_kit::NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+    }
+
+    /// Closes the window and returns where its top-left corner was.
+    pub fn close(&self) -> NSPoint {
+        let frame = self.window.frame();
+        self.window.close();
+        top_left(frame)
     }
 
     pub fn draw(&self, view: &View, settings: &Settings, opens_at_login: bool, mtm: MainThreadMarker) {
@@ -139,7 +153,10 @@ impl Panel {
         }
         self.draw_auto_off(settings.auto_off_minutes, mtm);
         self.login.setState(on_off(opens_at_login));
+        // Grow and shrink downwards, like other Mac windows, by keeping the top-left corner.
+        let corner = top_left(self.window.frame());
         self.window.setContentSize(self.root.fittingSize());
+        self.window.setFrameTopLeftPoint(corner);
     }
 
     fn draw_rows(&self, rows: &[ProcRow], mtm: MainThreadMarker) {
@@ -213,6 +230,10 @@ fn make_window(content: &NSStackView, mtm: MainThreadMarker) -> Retained<NSWindo
     window.setTitle(&NSString::from_str("Caffeinate"));
     window.setContentView(Some(content));
     window
+}
+
+fn top_left(frame: NSRect) -> NSPoint {
+    NSPoint::new(frame.origin.x, frame.origin.y + frame.size.height)
 }
 
 fn wire(control: &objc2_app_kit::NSControl, target: &AnyObject, action: Sel) {

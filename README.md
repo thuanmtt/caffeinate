@@ -15,7 +15,7 @@ từ danh sách tiến trình thật mỗi giây, nên không bao giờ báo sai
   mở cùng máy.
 - **Cửa sổ** (*Mở cửa sổ Caffeinate…*): các nút giống menu, mỗi tiến trình có nút *Dừng*.
 - `caffeinate` của tài khoản khác vẫn hiện nhưng không dừng được (cần quyền quản trị).
-- Giao diện tiếng Việt hoặc tiếng Anh, theo ngôn ngữ của macOS.
+- Giao diện tiếng Việt hoặc tiếng Anh: mặc định theo ngôn ngữ của macOS, đổi được ở mục *Ngôn ngữ* trong menu hoặc cửa sổ.
 
 ### Cài đặt
 
@@ -54,7 +54,7 @@ The app reads the real process list every second, so it never shows a stale stat
   to stop just that one), the kinds of sleep to prevent, an auto-off timer, and open at login.
 - **Window** (*Open Caffeinate window…*): the same controls, with a *Stop* button per process.
 - Another account's `caffeinate` is shown but can't be stopped (needs admin rights).
-- The interface follows your macOS language: Vietnamese or English.
+- Vietnamese or English interface: follows your macOS language by default; change it under *Language* in the menu or window.
 
 ### Install
 

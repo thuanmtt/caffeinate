@@ -20,6 +20,7 @@ pub struct StatusMenu {
 
 pub fn status_menu(
     lang: Lang,
+    chosen: Option<Lang>,
     view: &View,
     settings: &Settings,
     opens_at_login: bool,
@@ -66,6 +67,9 @@ pub fn status_menu(
 
     add(&tr(lang, &Msg::ShowWindow), Some(sel!(showPanel:)));
     add(&tr(lang, &Msg::OpenAtLogin), Some(sel!(toggleLogin:))).setState(on_off(opens_at_login));
+    let language = add(&tr(lang, &Msg::Language), None);
+    language.setSubmenu(Some(&language_menu(lang, chosen, target, mtm)));
+    language.setEnabled(true);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     add(&tr(lang, &Msg::About), Some(sel!(showAbout:)));
     let quit = add(&tr(lang, &Msg::Quit), Some(sel!(terminate:)));
@@ -102,6 +106,34 @@ pub fn auto_off_menu(lang: Lang, current: Option<u32>, target: &AnyObject, mtm: 
     custom.setTag(TAG_CUSTOM);
     custom.setState(on_off(is_custom));
     menu
+}
+
+/// Same as system / English / Tiếng Việt, tagged by [`language_tag`].
+/// Used by the status menu's submenu and the window's pop-up button.
+pub fn language_menu(lang: Lang, chosen: Option<Lang>, target: &AnyObject, mtm: MainThreadMarker) -> Retained<NSMenu> {
+    let menu = NSMenu::new(mtm);
+    menu.setAutoenablesItems(false);
+    let action = Some(sel!(chooseLanguage:));
+    let system = add_item(&menu, &tr(lang, &Msg::SystemLanguage), action, target, mtm);
+    system.setTag(language_tag(None));
+    system.setState(on_off(chosen.is_none()));
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
+    for option in Lang::ALL {
+        let item = add_item(&menu, option.name(), action, target, mtm);
+        item.setTag(language_tag(Some(option)));
+        item.setState(on_off(chosen == Some(option)));
+    }
+    menu
+}
+
+/// 0 = same as system, otherwise 1 + the language's place in `Lang::ALL`.
+pub fn language_tag(choice: Option<Lang>) -> isize {
+    choice.and_then(|lang| Lang::ALL.iter().position(|l| *l == lang)).map_or(0, |i| i as isize + 1)
+}
+
+/// Inverse of [`language_tag`].
+pub fn language_of_tag(tag: isize) -> Option<Lang> {
+    usize::try_from(tag - 1).ok().and_then(|i| Lang::ALL.get(i)).copied()
 }
 
 /// App menu with Quit (⌘Q) and Close (⌘W); invisible for a menu bar app but

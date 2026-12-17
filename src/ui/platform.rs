@@ -3,7 +3,9 @@
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSApplication, NSTextField};
-use objc2_foundation::{NSLocale, NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
+use objc2_foundation::{
+    NSArray, NSBundle, NSGlobalDomain, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSUserDefaults,
+};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use caffeinate::i18n::{Lang, Msg, tr};
@@ -11,10 +13,46 @@ use caffeinate::settings::{AUTO_OFF_MAX_MINUTES, Kind, Settings};
 
 const KEY_KINDS: &str = "keepAwakeKinds";
 const KEY_AUTO_OFF: &str = "autoOffMinutes";
+/// The app's own `AppleLanguages` is the language macOS uses for it: the same key
+/// System Settings → Language & Region → Applications writes, so both stay in step.
+const KEY_LANGUAGES: &str = "AppleLanguages";
 
+/// The language to show: the one picked in the app, else the Mac's.
 pub fn lang() -> Lang {
-    let preferred: Vec<String> = NSLocale::preferredLanguages().iter().map(|s| s.to_string()).collect();
-    Lang::detect(&preferred)
+    chosen_lang().unwrap_or_else(system_lang)
+}
+
+/// The language picked in the app; `None` = follow macOS.
+pub fn chosen_lang() -> Option<Lang> {
+    let domain =
+        NSBundle::mainBundle().bundleIdentifier().unwrap_or_else(|| NSProcessInfo::processInfo().processName());
+    languages_in(&domain).map(|tags| Lang::detect(&tags))
+}
+
+/// The Mac's own language, ignoring any choice made for this app.
+fn system_lang() -> Lang {
+    // SAFETY: NSGlobalDomain is an immutable string constant.
+    let tags = languages_in(unsafe { NSGlobalDomain }).unwrap_or_default();
+    Lang::detect(&tags)
+}
+
+pub fn save_lang(choice: Option<Lang>) {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let key = NSString::from_str(KEY_LANGUAGES);
+    match choice {
+        Some(lang) => {
+            let tags = NSArray::from_retained_slice(&[NSString::from_str(lang.code())]);
+            // SAFETY: an array of strings is a valid property-list value.
+            unsafe { defaults.setObject_forKey(Some(&tags), &key) };
+        }
+        None => defaults.removeObjectForKey(&key),
+    }
+}
+
+fn languages_in(domain: &NSString) -> Option<Vec<String>> {
+    let stored = NSUserDefaults::standardUserDefaults().persistentDomainForName(domain)?;
+    let tags = stored.objectForKey(&NSString::from_str(KEY_LANGUAGES))?.downcast::<NSArray>().ok()?;
+    Some(tags.iter().filter_map(|t| t.downcast::<NSString>().ok()).map(|t| t.to_string()).collect())
 }
 
 pub fn load_settings() -> Settings {

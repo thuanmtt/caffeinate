@@ -1,4 +1,4 @@
-//! Vietnamese and English UI text, picked from the Mac's preferred language.
+//! Vietnamese and English UI text: the language picked in the app, else the Mac's preferred one.
 
 use std::time::Duration;
 
@@ -12,11 +12,28 @@ pub enum Lang {
 }
 
 impl Lang {
+    pub const ALL: [Lang; 2] = [Lang::En, Lang::Vi];
+
     /// Vietnamese when it is the first preferred language, English otherwise.
     pub fn detect(preferred: &[String]) -> Lang {
         match preferred.first() {
             Some(tag) if tag.starts_with("vi") => Lang::Vi,
             _ => Lang::En,
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::Vi => "vi",
+        }
+    }
+
+    /// Each language in its own words, so it can be found whichever one is showing.
+    pub fn name(self) -> &'static str {
+        match self {
+            Lang::En => "English",
+            Lang::Vi => "Tiếng Việt",
         }
     }
 }
@@ -56,7 +73,11 @@ pub enum Msg {
     Cancel,
     ShowWindow,
     OpenAtLogin,
+    Language,
+    /// The "follow the system" choice in the language menu.
+    SystemLanguage,
     About,
+    ReportIssue,
     Quit,
     Close,
     StartFailed(String),
@@ -134,7 +155,10 @@ fn vi(msg: &Msg) -> String {
         Msg::Cancel => "Huỷ".into(),
         Msg::ShowWindow => "Mở cửa sổ Caffeinate…".into(),
         Msg::OpenAtLogin => "Mở cùng máy".into(),
+        Msg::Language => "Ngôn ngữ".into(),
+        Msg::SystemLanguage => "Theo hệ thống".into(),
         Msg::About => "Giới thiệu Caffeinate".into(),
+        Msg::ReportIssue => "Báo lỗi".into(),
         Msg::Quit => "Thoát Caffeinate".into(),
         Msg::Close => "Đóng".into(),
         Msg::StartFailed(e) => {
@@ -209,7 +233,10 @@ fn en(msg: &Msg) -> String {
         Msg::Cancel => "Cancel".into(),
         Msg::ShowWindow => "Open Caffeinate window…".into(),
         Msg::OpenAtLogin => "Open at login".into(),
+        Msg::Language => "Language".into(),
+        Msg::SystemLanguage => "Same as system".into(),
         Msg::About => "About Caffeinate".into(),
+        Msg::ReportIssue => "Report an issue".into(),
         Msg::Quit => "Quit Caffeinate".into(),
         Msg::Close => "Close".into(),
         Msg::StartFailed(e) => {
@@ -239,6 +266,13 @@ mod tests {
         assert_eq!(Lang::detect(&langs(&["vi-VN", "en-US"])), Lang::Vi);
         assert_eq!(Lang::detect(&langs(&["en-US", "vi-VN"])), Lang::En);
         assert_eq!(Lang::detect(&[]), Lang::En);
+    }
+
+    #[test]
+    fn a_saved_choice_reads_back_as_itself() {
+        for lang in Lang::ALL {
+            assert_eq!(Lang::detect(&[lang.code().to_string()]), lang);
+        }
     }
 
     #[test]

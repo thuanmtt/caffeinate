@@ -1,7 +1,7 @@
 //! The app delegate: owns the menu bar item, refreshes once a second, and
 //! handles every click from the menu and the window.
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, Ref, RefCell};
 use std::time::SystemTime;
 
 use objc2::rc::Retained;
@@ -11,7 +11,10 @@ use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSCellImagePosition, NSEventModifierFlags,
     NSEventType, NSImage, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSNotification, NSObjectProtocol, NSPoint, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer};
+use objc2_foundation::{
+    NSNotification, NSObjectNSDelayedPerforming, NSObjectProtocol, NSPoint, NSRunLoop, NSRunLoopCommonModes, NSString,
+    NSTimer,
+};
 
 use caffeinate::control::{self, StopError};
 use caffeinate::i18n::{Lang, Msg, tr};
@@ -20,20 +23,21 @@ use caffeinate::settings::{Kind, Settings};
 use caffeinate::state;
 use caffeinate::view::{self, View, Viewer};
 
-use super::{menu, platform, window::Panel};
+use super::{about, menu, platform, window::Panel};
 
 /// Tag on the auto-off "Custom…" item; other auto-off items carry minutes (0 = never).
 pub const TAG_CUSTOM: isize = -1;
 
 pub struct Ivars {
-    lang: Lang,
+    lang: Cell<Lang>,
     viewer: Viewer,
     settings: Cell<Settings>,
     procs: RefCell<Vec<Proc>>,
     status_item: OnceCell<Retained<NSStatusItem>>,
     /// The open menu's header row, kept so its countdown ticks while open.
     menu_header: RefCell<Option<Retained<NSMenuItem>>>,
-    panel: OnceCell<Panel>,
+    /// Built on first open; rebuilt when the language changes.
+    panel: RefCell<Option<Panel>>,
 }
 
 define_class!(
@@ -91,7 +95,7 @@ define_class!(
 
         #[unsafe(method(chooseAutoOff:))]
         fn choose_auto_off_action(&self, sender: &AnyObject) {
-            let lang = self.ivars().lang;
+            let lang = self.lang();
             let minutes = match tag_of(sender) {
                 TAG_CUSTOM => match platform::ask_auto_off_minutes(lang, self.settings().auto_off_minutes, self.mtm()) {
                     Some(m) => Some(m),
@@ -105,22 +109,39 @@ define_class!(
 
         #[unsafe(method(toggleLogin:))]
         fn toggle_login_action(&self, _sender: &AnyObject) {
-            platform::toggle_open_at_login(self.ivars().lang, self.mtm());
+            platform::toggle_open_at_login(self.lang(), self.mtm());
             self.refresh();
         }
 
         #[unsafe(method(showPanel:))]
         fn show_panel_action(&self, _sender: &AnyObject) {
-            self.panel().show(self.mtm());
-            self.refresh();
+            self.show_panel(None);
+        }
+
+        #[unsafe(method(chooseLanguage:))]
+        fn choose_language_action(&self, sender: &AnyObject) {
+            platform::save_lang(menu::language_of_tag(tag_of(sender)));
+            // The window is rebuilt in the new language, so wait until its pop-up
+            // has finished sending this action before closing it.
+            // SAFETY: applyLanguage: is defined below and takes an object argument.
+            unsafe { self.performSelector_withObject_afterDelay(sel!(applyLanguage:), None, 0.0) };
+        }
+
+        #[unsafe(method(applyLanguage:))]
+        fn apply_language(&self, _arg: Option<&AnyObject>) {
+            let lang = platform::lang();
+            self.ivars().lang.set(lang);
+            NSApplication::sharedApplication(self.mtm()).setMainMenu(Some(&menu::main_menu(lang, self.mtm())));
+            let old = self.ivars().panel.borrow_mut().take();
+            match old.filter(|p| p.is_visible()) {
+                Some(open) => self.show_panel(Some(open.close())),
+                None => self.refresh(),
+            }
         }
 
         #[unsafe(method(showAbout:))]
         fn show_about_action(&self, _sender: &AnyObject) {
-            let app = NSApplication::sharedApplication(self.mtm());
-            #[allow(deprecated)]
-            app.activateIgnoringOtherApps(true);
-            app.orderFrontStandardAboutPanel(None);
+            about::show(self.lang(), self.mtm());
         }
     }
 );
@@ -142,14 +163,14 @@ fn tag_of(sender: &AnyObject) -> isize {
 impl AppDelegate {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let ivars = Ivars {
-            lang: platform::lang(),
+            lang: Cell::new(platform::lang()),
             // SAFETY: getuid has no preconditions.
             viewer: Viewer { pid: std::process::id() as i32, uid: unsafe { libc::getuid() } },
             settings: Cell::new(platform::load_settings()),
             procs: RefCell::new(Vec::new()),
             status_item: OnceCell::new(),
             menu_header: RefCell::new(None),
-            panel: OnceCell::new(),
+            panel: RefCell::new(None),
         };
         let this = Self::alloc(mtm).set_ivars(ivars);
         // SAFETY: NSObject's init has this signature.
@@ -160,7 +181,7 @@ impl AppDelegate {
         let mtm = self.mtm();
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-        app.setMainMenu(Some(&menu::main_menu(self.ivars().lang, mtm)));
+        app.setMainMenu(Some(&menu::main_menu(self.lang(), mtm)));
 
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         if let Some(button) = item.button(mtm) {
@@ -191,20 +212,33 @@ impl AppDelegate {
         self.ivars().settings.get()
     }
 
-    fn panel(&self) -> &Panel {
-        self.ivars().panel.get_or_init(|| Panel::new(self.ivars().lang, self.as_any(), self.mtm()))
+    fn lang(&self) -> Lang {
+        self.ivars().lang.get()
+    }
+
+    fn panel(&self) -> Ref<'_, Panel> {
+        if self.ivars().panel.borrow().is_none() {
+            let panel = Panel::new(self.lang(), platform::chosen_lang(), self.as_any(), self.mtm());
+            *self.ivars().panel.borrow_mut() = Some(panel);
+        }
+        Ref::map(self.ivars().panel.borrow(), |p| p.as_ref().expect("built above"))
+    }
+
+    fn show_panel(&self, top_left: Option<NSPoint>) {
+        self.panel().show(top_left, self.mtm());
+        self.refresh();
     }
 
     /// Re-reads the processes and redraws everything that is visible.
     fn refresh(&self) {
         let procs = procs::scan();
-        let view = view::build(self.ivars().lang, &procs, self.ivars().viewer, SystemTime::now());
+        let view = view::build(self.lang(), &procs, self.ivars().viewer, SystemTime::now());
         *self.ivars().procs.borrow_mut() = procs;
         self.draw_status_item(&view);
         if let Some(header) = self.ivars().menu_header.borrow().as_ref() {
             header.setTitle(&NSString::from_str(&view.status_line));
         }
-        if let Some(panel) = self.ivars().panel.get().filter(|p| p.is_visible()) {
+        if let Some(panel) = self.ivars().panel.borrow().as_ref().filter(|p| p.is_visible()) {
             panel.draw(&view, &self.settings(), platform::opens_at_login(), self.mtm());
         }
     }
@@ -231,9 +265,10 @@ impl AppDelegate {
         let mtm = self.mtm();
         self.refresh();
         let procs = self.ivars().procs.borrow().clone();
-        let view = view::build(self.ivars().lang, &procs, self.ivars().viewer, SystemTime::now());
+        let view = view::build(self.lang(), &procs, self.ivars().viewer, SystemTime::now());
         let built = menu::status_menu(
-            self.ivars().lang,
+            self.lang(),
+            platform::chosen_lang(),
             &view,
             &self.settings(),
             platform::opens_at_login(),
@@ -262,13 +297,13 @@ impl AppDelegate {
 
     fn start(&self, args: &[String]) -> bool {
         let Err(error) = control::start(args) else { return true };
-        let lang = self.ivars().lang;
+        let lang = self.lang();
         platform::show_message(lang, &tr(lang, &Msg::StartFailed(error.to_string())), self.mtm());
         false
     }
 
     fn stop_all(&self, procs: &[Proc]) {
-        let lang = self.ivars().lang;
+        let lang = self.lang();
         let mine = procs.iter().any(control::is_mine);
         let failure = if mine {
             control::stop_all_mine(procs).into_iter().next()
@@ -283,7 +318,7 @@ impl AppDelegate {
     fn stop_one(&self, pid: i32) {
         let Some(proc) = procs::scan().into_iter().find(|p| p.pid == pid) else { return self.refresh() };
         if let Err(error) = control::stop(&proc) {
-            let lang = self.ivars().lang;
+            let lang = self.lang();
             platform::show_message(lang, &tr(lang, &stop_message(pid, error)), self.mtm());
         }
         self.refresh();
