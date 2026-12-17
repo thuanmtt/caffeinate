@@ -1,6 +1,6 @@
 [package]
 name = "caffeinate"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Menu bar app that shows and controls every caffeinate process on your Mac"
 license = "MIT"
