@@ -1,0 +1,31 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME but Cargo.toml says $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: cargo test --locked
+      - run: ./scripts/bundle.sh
+      - name: Write the cask for the tap
+        run: |
+          sha=$(shasum -a 256 "dist/Caffeinate-$VERSION.zip" | cut -d' ' -f1)
+          sed -e "s/^  version \".*\"/  version \"$VERSION\"/" -e "s/__SHA256__/$sha/" packaging/caffeinate.rb > dist/caffeinate.rb
+          { echo '### Casks/caffeinate.rb for thuanmtt/homebrew-tap'; echo '```ruby'; cat dist/caffeinate.rb; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "dist/Caffeinate-$VERSION.zip" dist/caffeinate.rb --title "Caffeinate $VERSION" --generate-notes
