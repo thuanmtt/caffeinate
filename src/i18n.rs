@@ -14,12 +14,16 @@ pub enum Lang {
 impl Lang {
     pub const ALL: [Lang; 2] = [Lang::En, Lang::Vi];
 
-    /// Vietnamese when it is the first preferred language, English otherwise.
+    /// The first preferred language the app has, else English. Skipping the others is what
+    /// macOS does for AppKit's own text (About's "Version"), so both always agree.
     pub fn detect(preferred: &[String]) -> Lang {
-        match preferred.first() {
-            Some(tag) if tag.starts_with("vi") => Lang::Vi,
-            _ => Lang::En,
-        }
+        preferred
+            .iter()
+            .find_map(|tag| {
+                let base = tag.split(['-', '_']).next()?;
+                Lang::ALL.into_iter().find(|lang| lang.code() == base)
+            })
+            .unwrap_or(Lang::En)
     }
 
     pub fn code(self) -> &'static str {
@@ -261,10 +265,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picks_vietnamese_only_when_it_comes_first() {
+    fn picks_the_first_preferred_language_the_app_has_like_macos() {
         let langs = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(Lang::detect(&langs(&["vi-VN", "en-US"])), Lang::Vi);
         assert_eq!(Lang::detect(&langs(&["en-US", "vi-VN"])), Lang::En);
+        // Languages the app lacks are skipped, as macOS does for the About panel's own text.
+        assert_eq!(Lang::detect(&langs(&["fr-FR", "vi-VN"])), Lang::Vi);
+        assert_eq!(Lang::detect(&langs(&["ja-JP", "en-GB", "vi"])), Lang::En);
+        assert_eq!(Lang::detect(&langs(&["zh-Hans-CN"])), Lang::En);
         assert_eq!(Lang::detect(&[]), Lang::En);
     }
 
