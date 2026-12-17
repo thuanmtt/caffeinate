@@ -5,6 +5,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# Build number shown as "Version 0.1.0 (12)" in About: the commit count, so it
+# only goes up. A shallow clone would count wrong, so refuse to guess.
+if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+    echo "Shallow clone: fetch full history (actions/checkout fetch-depth: 0)" >&2
+    exit 1
+fi
+build=$(git rev-list --count HEAD)
 export MACOSX_DEPLOYMENT_TARGET=13.0
 
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
@@ -17,7 +24,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create -output "$app/Contents/MacOS/Caffeinate" \
     target/aarch64-apple-darwin/release/Caffeinate \
     target/x86_64-apple-darwin/release/Caffeinate
-sed "s/__VERSION__/$version/g" assets/Info.plist > "$app/Contents/Info.plist"
+sed -e "s/__VERSION__/$version/g" -e "s/__BUILD__/$build/g" assets/Info.plist > "$app/Contents/Info.plist"
 cp assets/AppIcon.icns "$app/Contents/Resources/"
 
 # Ad-hoc signature: required on Apple Silicon, not a Developer ID.
