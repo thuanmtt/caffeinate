@@ -1,5 +1,5 @@
 cask "caffeinate" do
-  version "0.1.1"
+  version "0.1.2"
   sha256 "__SHA256__"
 
   url "https://github.com/thuanmtt/caffeinate/releases/download/v#{version}/Caffeinate-#{version}.zip"
