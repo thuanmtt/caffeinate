@@ -1,10 +1,11 @@
 //! Thin wrappers over macOS services: stored settings, language, login item, alerts.
 
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2::{MainThreadMarker, MainThreadOnly, msg_send};
 use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSApplication, NSTextField};
 use objc2_foundation::{
-    NSArray, NSBundle, NSGlobalDomain, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSUserDefaults,
+    NSAppleEventDescriptor, NSAppleEventManager, NSArray, NSBundle, NSGlobalDomain, NSPoint, NSProcessInfo, NSRect,
+    NSSize, NSString, NSUserDefaults,
 };
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
@@ -78,6 +79,21 @@ pub fn save_settings(settings: &Settings) {
 pub fn opens_at_login() -> bool {
     // SAFETY: plain property reads on the shared service object.
     unsafe { SMAppService::mainAppService().status() == SMAppServiceStatus::Enabled }
+}
+
+/// Whether macOS opened the app at login rather than the user. Read it only in
+/// applicationDidFinishLaunching, while the launch's "open application" event is current.
+pub fn launched_at_login() -> bool {
+    const OPEN_APPLICATION: u32 = u32::from_be_bytes(*b"oapp");
+    const PROP_DATA: u32 = u32::from_be_bytes(*b"prdt");
+    const LAUNCHED_AS_LOGIN_ITEM: u32 = u32::from_be_bytes(*b"lgit");
+    let Some(event) = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent() else { return false };
+    // SAFETY: Apple event descriptors answer `eventID` with a FourCharCode and
+    // `paramDescriptorForKeyword:` with a descriptor or nil. Called directly because
+    // the typed bindings need the objc2-core-services crate.
+    let (id, prop): (u32, Option<Retained<NSAppleEventDescriptor>>) =
+        unsafe { (msg_send![&event, eventID], msg_send![&event, paramDescriptorForKeyword: PROP_DATA]) };
+    id == OPEN_APPLICATION && prop.is_some_and(|d| d.enumCodeValue() == LAUNCHED_AS_LOGIN_ITEM)
 }
 
 /// Flips "Open at login" and tells the user when macOS needs them to approve it.

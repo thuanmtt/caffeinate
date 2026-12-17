@@ -53,6 +53,17 @@ define_class!(
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn did_finish_launching(&self, _notification: &NSNotification) {
             self.launch();
+            // Opened by hand: show the window. At login: stay in the menu bar only.
+            if !platform::launched_at_login() {
+                self.show_panel(None);
+            }
+        }
+
+        /// Opening the app again while it runs (Finder, Spotlight, Launchpad) shows the window.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn should_handle_reopen(&self, _app: &NSApplication, _has_visible_windows: bool) -> bool {
+            self.show_panel(None);
+            false
         }
     }
 
